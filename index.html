@@ -6,8 +6,9 @@
     <title>نظام المحاسبة والمطابقة الآمنة - شركة عدنان محمد صدام لتوليد الطاقة</title>
 
     <!-- إضافة PWA -->
-    <link rel="manifest" href="./manifest.json">
+    <link rel="manifest" href="/adnan-power-app/manifest.json">
     <meta name="theme-color" content="#5e335b">
+    <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="عدنان للطاقة">
@@ -4295,18 +4296,13 @@
             
             let currentEmpName = window.currentUser ? window.currentUser.name : actualCollector;
             let randomReceiptNum = "PCH/26/" + Math.floor(10 + Math.random() * 89) + "/" + Math.floor(10000 + Math.random() * 90000);
-
             let prevBalance = window.getSubscriberNetBalance(sub);
             let nextBalance = prevBalance - amount;
 
-            if (!confirm(`تأكيد ترحيل سند القبض:\n• المشترك: ${sub.name}\n• المبلغ المسدد: ${amount.toLocaleString()} ريال\n• الرصيد قبل السداد: ${prevBalance.toLocaleString()} ريال\n• الرصيد بعد السداد: ${window.formatSignedAmount(nextBalance)}`)) {
-                return;
-            }
-
             sub.history.push({ 
                 date: payDate, 
-                number: randomReceiptNum,
-                type: `سند قبض نقدي (${actualCollector})`, 
+                number: randomReceiptNum, 
+                type: `سند قبض وتحصيل - ${payDate}`, 
                 prev: sub.currRead, 
                 curr: sub.currRead, 
                 consumption: 0, 
@@ -4320,59 +4316,57 @@
 
             try {
                 await window.firebaseModules.setDoc(window.firebaseModules.doc(window.db, "subscribers", sub.id.toString()), sub);
-                let targetEmpName = actualCollector || sub.collector || currentEmpName;
-                let creditStatusText = nextBalance < 0 ? ` | رصيد دائن للمشترك: ${Math.abs(nextBalance).toLocaleString()} ريال (يُخصم لاحقاً)` : ` | الرصيد المتبقي: ${nextBalance.toLocaleString()} ريال`;
-                await window.addSystemNotification(currentEmpName, `قام المحصل (${actualCollector}) بتحصيل سند قبض (${randomReceiptNum}) من المشترك (${sub.name}) بمبلغ ${amount.toLocaleString()} ريال بالنقطة (${point})${creditStatusText}`, targetEmpName, { refNumber: randomReceiptNum, txDate: payDate, amount });
+                let creditStatusText = nextBalance < 0
+                    ? ` (دفع أكثر من المستحق؛ رصيد المشترك الآن دائن بمبلغ ${Math.abs(nextBalance).toLocaleString()} ريال ليُخصم من الفاتورة القادمة)`
+                    : ` (الرصيد المتبقي: ${nextBalance.toLocaleString()} ريال)`;
+                await window.addSystemNotification(currentEmpName, `سجل تحصيل نقدي (${randomReceiptNum}) من (${sub.name}) بمبلغ ${amount.toLocaleString()} ريال بتاريخ (${payDate}) عبر المحصل (${actualCollector}) في النقطة (${point})${creditStatusText}`, actualCollector, { refNumber: randomReceiptNum, txDate: payDate, amount });
                 window.closeModal('payment-modal');
-                alert("✅ تم حفظ سند القبض وتحديث الرصيد بنجاح!");
+                alert(`✅ تم حفظ التحصيل وسند القبض بنجاح!${nextBalance < 0 ? `\n💡 يوجد رصيد دائن للمشترك بقيمة (${Math.abs(nextBalance).toLocaleString()} ريال) سيُخصم تلقائياً في الفاتورة القادمة.` : ''}`);
+                window.renderCollectionScreen();
             } catch(e) {
                 alert("❌ خطأ: " + e.message);
             }
         };
 
-        window.buildInvoiceHTMLCard = function(sub, item) {
-            let totalBalance = window.getSubscriberNetBalance(sub);
-            let isCredit = totalBalance < 0;
-            let prevRead = item ? (item.prev !== undefined ? item.prev : (sub.prevRead || 0)) : (sub.prevRead || 0);
-            let currRead = item ? (item.curr !== undefined ? item.curr : (sub.currRead || 0)) : (sub.currRead || 0);
-            let consumption = item ? (item.consumption !== undefined ? item.consumption : Math.max(0, currRead - prevRead)) : 0;
-            let invNumber = item && item.number ? item.number : `INV/26/11/${sub.id}854`;
-            let invDate = item && item.date ? item.date : new Date().toISOString().slice(0, 10);
-
-            let currentBillDebit = item && item.debit ? parseFloat(item.debit) || 0 : ((consumption * 1400) + (consumption > 0 ? 650 : 0));
-            let previousDue = isCredit ? 0 : Math.max(0, totalBalance - currentBillDebit);
-            let totalDueDisplay = isCredit
-                ? `-${Math.abs(totalBalance).toLocaleString()} ريال (دائن)`
-                : `${totalBalance.toLocaleString()} ريال`;
+        window.buildInvoiceHTMLCard = function(sub, lastReadItem) {
+            let prevR = lastReadItem ? (lastReadItem.prev || 0) : (sub.prevRead || 0);
+            let currR = lastReadItem ? (lastReadItem.curr || 0) : (sub.currRead || 0);
+            let cons = lastReadItem ? (lastReadItem.consumption || (currR - prevR)) : 0;
+            let invAmt = lastReadItem ? (lastReadItem.debit || 0) : 0;
+            let invDate = lastReadItem ? (lastReadItem.date || new Date().toISOString().slice(0, 10)) : new Date().toISOString().slice(0, 10);
+            let invNumber = lastReadItem ? (lastReadItem.number || 'INV/26/00/00000') : 'INV/26/00/00000';
+            
+            let netBalance = window.getSubscriberNetBalance(sub);
+            let prevDue = Math.max(0, netBalance - invAmt);
+            let advanceCredit = netBalance < 0 ? Math.abs(netBalance) : 0;
+            let totalDue = netBalance;
 
             return `
                 <div class="pro-invoice-card" id="invoice-card-inner-${sub.id}">
                     <div class="pro-invoice-header">
                         <div>
                             <div class="pro-invoice-title-main">شركة عدنان محمد صدام لتوليد الطاقة</div>
-                            <div class="pro-invoice-sub-title">للمحاسبة والمطابقة الآمنة</div>
+                            <div class="pro-invoice-sub-title">النظام المالي والمحاسبي المتقدم - الفواتير والمتأخرات</div>
                         </div>
                         <div class="pro-invoice-badge">فاتورة استهلاك</div>
                     </div>
 
                     <table class="pro-invoice-info-table">
                         <tr>
-                            <td style="width: 24%; background: #f8fafc;">رقم الفاتورة:</td>
-                            <td style="width: 26%;">${invNumber}</td>
-                            <td style="width: 22%; background: #f8fafc;">تاريخ الفاتورة:</td>
-                            <td style="width: 28%;">${invDate}</td>
+                            <td style="width: 55%;">الاسم: <span style="color:#5e335b;">${sub.name}</span></td>
+                            <td>رقم المشترك: <span>${sub.id}</span></td>
                         </tr>
                         <tr>
-                            <td style="background: #f8fafc;">اسم المشترك:</td>
-                            <td>${sub.name}</td>
-                            <td style="background: #f8fafc;">رقم المشترك:</td>
-                            <td>${sub.id}</td>
+                            <td>رقم الفاتورة: <span>${invNumber}</span></td>
+                            <td>تاريخ الإصدار: <span>${invDate}</span></td>
                         </tr>
                         <tr>
-                            <td style="background: #f8fafc;">العنوان / النقطة:</td>
-                            <td>${sub.address || '---'}</td>
-                            <td style="background: #f8fafc;">نوع الاشتراك:</td>
-                            <td>${sub.subType || 'منزلي'}</td>
+                            <td>رقم العداد: <span>${sub.meterNo || '---'}</span></td>
+                            <td>الجوار / المنطقة: <span>${sub.address || 'غير محدد'}</span></td>
+                        </tr>
+                        <tr>
+                            <td>المحصل الميداني: <span>${sub.collector || 'غير محدد'}</span></td>
+                            <td>الهاتف: <span>${sub.phone || '---'}</span></td>
                         </tr>
                     </table>
 
@@ -4381,36 +4375,83 @@
                             <tr>
                                 <th>القراءة السابقة</th>
                                 <th>القراءة الحالية</th>
-                                <th>الاستهلاك (ك.و)</th>
+                                <th>الاستهلاك</th>
+                                <th>قيمة الفاتورة</th>
                                 <th>متأخرات سابقة</th>
-                                <th>قيمة الاستهلاك</th>
-                                <th>الرصيد الإجمالي</th>
+                                <th>رصيد دائن / إجمالي</th>
                             </tr>
                         </thead>
                         <tbody>
                             <tr>
-                                <td>${prevRead}</td>
-                                <td>${currRead}</td>
-                                <td style="color: #5e335b;">${consumption}</td>
-                                <td>${previousDue.toLocaleString()}</td>
-                                <td>${currentBillDebit.toLocaleString()}</td>
-                                <td style="color: ${isCredit ? '#22543d' : '#c53030'};">${totalDueDisplay}</td>
+                                <td>${prevR}</td>
+                                <td>${currR}</td>
+                                <td style="color:#5e335b;">${cons}</td>
+                                <td style="color:#5e335b;">${invAmt.toLocaleString()}</td>
+                                <td style="color:#c53030;">${prevDue.toLocaleString()}</td>
+                                <td style="color:${totalDue < 0 ? '#22543d' : '#e53e3e'}; font-size:12px;">${totalDue < 0 ? `دائن (${advanceCredit.toLocaleString()})` : totalDue.toLocaleString()}</td>
                             </tr>
                         </tbody>
                     </table>
 
-                    <div class="no-print" style="text-align: center; margin-top: 8px; display: flex; gap: 6px; justify-content: center;">
-                        <button class="btn-save" style="background: #2b6cb0; padding: 6px 10px; font-size: 11.5px; border-radius: 5px; flex: 1;" onclick="printSingleInvoice('invoice-card-inner-${sub.id}')">🖨️ طباعة</button>
-                        <button class="btn-save" style="background: #38a169; padding: 6px 10px; font-size: 11.5px; border-radius: 5px; flex: 1;" onclick="downloadInvoiceAsHighResImage('${sub.id}')">📷 حفظ صورة</button>
+                    <div style="background: #f8fafc; border: 1px dashed #cbd5e0; border-radius: 5px; padding: 6px 8px; font-size: 10.5px; font-weight: bold; color: #2d3748; text-align: center;">
+                        ${totalDue < 0
+                            ? `✅ رصيد دائن للمشترك بقيمة (${advanceCredit.toLocaleString()} ريال) سيتم خصمه تلقائياً من الفاتورة القادمة.`
+                            : `💡 نأمل السداد في الموعد المحدد لتجنب فصل الخدمة.`}
                     </div>
                 </div>
             `;
         };
 
+        window.printSingleInvoice = function(subId) {
+            let cardEl = document.getElementById(`invoice-card-inner-${subId}`);
+            if(!cardEl) return;
+
+            let printFrame = document.createElement('iframe');
+            printFrame.style.position = 'fixed';
+            printFrame.style.right = '0';
+            printFrame.style.bottom = '0';
+            printFrame.style.width = '0';
+            printFrame.style.height = '0';
+            printFrame.style.border = '0';
+            document.body.appendChild(printFrame);
+
+            let frameDoc = printFrame.contentWindow.document;
+            frameDoc.open();
+            frameDoc.write(`
+                <!DOCTYPE html>
+                <html lang="ar" dir="rtl">
+                <head>
+                    <meta charset="UTF-8">
+                    <title>طباعة فاتورة المشترك ${subId}</title>
+                    <style>
+                        @page { size: portrait; margin: 10mm; }
+                        body { font-family: Tahoma, 'Segoe UI', sans-serif; direction: rtl; background: #fff; color: #1a202c; margin: 0; padding: 5px; }
+                        .pro-invoice-card { border: 2px solid #5e335b; border-radius: 6px; padding: 10px; width: 100%; box-sizing: border-box; }
+                        .pro-invoice-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #5e335b; padding-bottom: 6px; margin-bottom: 8px; }
+                        .pro-invoice-title-main { font-size: 14px; font-weight: bold; color: #5e335b; }
+                        .pro-invoice-sub-title { font-size: 10.5px; color: #4a5568; font-weight: bold; }
+                        .pro-invoice-badge { background: #5e335b; color: white; padding: 3px 10px; border-radius: 4px; font-weight: bold; font-size: 11.5px; }
+                        .pro-invoice-info-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 11.5px; }
+                        .pro-invoice-info-table td { border: 1px solid #4a5568; padding: 5px 6px; font-weight: bold; }
+                        .pro-invoice-amounts-table { width: 100%; border-collapse: collapse; text-align: center; font-size: 11.5px; margin-bottom: 8px; }
+                        .pro-invoice-amounts-table th { background: #5e335b; color: #fff; border: 1px solid #4a5568; padding: 6px 4px; font-weight: bold; }
+                        .pro-invoice-amounts-table td { border: 1px solid #4a5568; padding: 6px 4px; font-weight: bold; }
+                    </style>
+                </head>
+                <body>${cardEl.outerHTML}</body>
+                </html>
+            `);
+            frameDoc.close();
+            setTimeout(() => {
+                printFrame.contentWindow.focus();
+                printFrame.contentWindow.print();
+                setTimeout(() => { document.body.removeChild(printFrame); }, 1000);
+            }, 500);
+        };
+
         window.renderInvoices = function() {
             const container = document.getElementById('invoices-container');
             const searchVal = window.normalizeArabicText(document.getElementById('invoice-search')?.value || '');
-            if(!container) return;
             container.innerHTML = '';
 
             subscribers.filter(s => window.normalizeArabicText(s.name).includes(searchVal) || s.id.toString().includes(searchVal)).forEach(sub => {
@@ -4425,84 +4466,59 @@
                     if(!lastReadItem) lastReadItem = sub.history[sub.history.length - 1];
                 }
 
-                container.innerHTML += window.buildInvoiceHTMLCard(sub, lastReadItem);
+                let netBal = window.getSubscriberNetBalance(sub);
+
+                container.innerHTML += `
+                    <div style="margin-bottom: 16px;" data-inv-date="${lastReadItem ? (lastReadItem.date || '') : ''}">
+                        ${window.buildInvoiceHTMLCard(sub, lastReadItem)}
+                        <div class="no-print" style="display: flex; gap: 6px; margin-top: 6px;">
+                            <button class="btn-save" style="background: #2b6cb0; flex: 1; padding: 8px; font-size: 12px;" onclick="printSingleInvoice('${sub.id}')">🖨️ طباعة الفاتورة</button>
+                            <button class="btn-save" style="background: #38a169; flex: 1; padding: 8px; font-size: 12px;" onclick="downloadInvoiceAsHighResImage('${sub.id}')">🖼️ حفظ كصورة</button>
+                            <button class="btn-save" style="background: #25d366; flex: 1; padding: 8px; font-size: 12px;" onclick="sendWhatsAppMessage('${sub.id}', '${sub.phone}', '${sub.name}', ${netBal})">📱 واتساب</button>
+                        </div>
+                    </div>
+                `;
             });
-        };
-
-        window.printSingleInvoice = function(cardElementId) {
-            let cardEl = document.getElementById(cardElementId);
-            if(!cardEl) return;
-            let printFrame = document.createElement('iframe');
-            printFrame.style.position = 'fixed'; 
-            printFrame.style.right = '0'; 
-            printFrame.style.bottom = '0'; 
-            printFrame.style.width = '0'; 
-            printFrame.style.height = '0'; 
-            printFrame.style.border = '0';
-            document.body.appendChild(printFrame);
-
-            let frameDoc = printFrame.contentWindow.document;
-            frameDoc.open();
-            frameDoc.write(`
-                <!DOCTYPE html>
-                <html lang="ar" dir="rtl">
-                <head>
-                    <meta charset="UTF-8">
-                    <title>طباعة فاتورة</title>
-                    <style>
-                        body { font-family: Tahoma, 'Segoe UI', sans-serif; direction: rtl; background: #fff; padding: 10px; margin: 0; }
-                        .no-print { display: none !important; }
-                        .pro-invoice-card { border: 2px solid #5e335b; border-radius: 6px; padding: 12px; background: #fff; max-width: 600px; margin: 0 auto; }
-                        .pro-invoice-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #5e335b; padding-bottom: 6px; margin-bottom: 8px; }
-                        .pro-invoice-title-main { font-size: 14px; font-weight: bold; color: #5e335b; }
-                        .pro-invoice-sub-title { font-size: 10.5px; color: #4a5568; font-weight: bold; }
-                        .pro-invoice-badge { background: #5e335b; color: white; padding: 3px 10px; border-radius: 4px; font-weight: bold; font-size: 11px; }
-                        table { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 11.5px; text-align: center; }
-                        th, td { border: 1px solid #4a5568; padding: 5px; font-weight: bold; }
-                        th { background: #5e335b; color: white; }
-                    </style>
-                </head>
-                <body>${cardEl.outerHTML}</body>
-                </html>
-            `);
-            frameDoc.close();
-            setTimeout(() => {
-                printFrame.contentWindow.focus();
-                printFrame.contentWindow.print();
-                setTimeout(() => { document.body.removeChild(printFrame); }, 1000);
-            }, 500);
         };
 
         window.printBatchInvoicesByDate = function() {
             let fromDate = document.getElementById('batch-date-from').value;
             let toDate = document.getElementById('batch-date-to').value;
-            let cardsHtml = '';
 
+            let matchingHtml = '';
             subscribers.forEach(sub => {
-                if(!sub.history) return;
-                sub.history.forEach(h => {
-                    if((h.debit > 0 || (h.type && (h.type.includes("استهلاك") || h.type.includes("INV")))) && h.date) {
-                        let inRange = true;
-                        if(fromDate && h.date < fromDate) inRange = false;
-                        if(toDate && h.date > toDate) inRange = false;
-                        if(inRange) {
-                            cardsHtml += window.buildInvoiceHTMLCard(sub, h);
+                let lastReadItem = null;
+                if(sub.history && sub.history.length > 0) {
+                    for(let i = sub.history.length - 1; i >= 0; i--) {
+                        if((sub.history[i].type && (sub.history[i].type.includes("استهلاك") || sub.history[i].type.includes("INV"))) || (sub.history[i].debit || 0) > 0) {
+                            lastReadItem = sub.history[i];
+                            break;
                         }
                     }
-                });
+                    if(!lastReadItem) lastReadItem = sub.history[sub.history.length - 1];
+                }
+
+                let itemDate = lastReadItem ? (lastReadItem.date || '') : '';
+                let isDateMatch = true;
+                if(fromDate && itemDate < fromDate) isDateMatch = false;
+                if(toDate && itemDate > toDate) isDateMatch = false;
+
+                if(isDateMatch) {
+                    matchingHtml += `<div style="page-break-after: always; margin-bottom: 15px;">${window.buildInvoiceHTMLCard(sub, lastReadItem)}</div>`;
+                }
             });
 
-            if(!cardsHtml) {
-                alert("❌ لا توجد فواتير ضمن نطاق التاريخ المحدد.");
+            if(!matchingHtml) {
+                alert("لا توجد فواتير مطابقة لنطاق التاريخ المحدد!");
                 return;
             }
 
             let printFrame = document.createElement('iframe');
-            printFrame.style.position = 'fixed'; 
-            printFrame.style.right = '0'; 
-            printFrame.style.bottom = '0'; 
-            printFrame.style.width = '0'; 
-            printFrame.style.height = '0'; 
+            printFrame.style.position = 'fixed';
+            printFrame.style.right = '0';
+            printFrame.style.bottom = '0';
+            printFrame.style.width = '0';
+            printFrame.style.height = '0';
             printFrame.style.border = '0';
             document.body.appendChild(printFrame);
 
@@ -4515,19 +4531,21 @@
                     <meta charset="UTF-8">
                     <title>طباعة جماعية للفواتير</title>
                     <style>
-                        body { font-family: Tahoma, 'Segoe UI', sans-serif; direction: rtl; background: #fff; padding: 10px; margin: 0; }
-                        .no-print { display: none !important; }
-                        .pro-invoice-card { border: 2px solid #5e335b; border-radius: 6px; padding: 12px; background: #fff; max-width: 600px; margin: 0 auto 20px auto; page-break-after: always; }
+                        @page { size: portrait; margin: 10mm; }
+                        body { font-family: Tahoma, 'Segoe UI', sans-serif; direction: rtl; background: #fff; color: #1a202c; margin: 0; padding: 5px; }
+                        .pro-invoice-card { border: 2px solid #5e335b; border-radius: 6px; padding: 10px; width: 100%; box-sizing: border-box; }
                         .pro-invoice-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #5e335b; padding-bottom: 6px; margin-bottom: 8px; }
                         .pro-invoice-title-main { font-size: 14px; font-weight: bold; color: #5e335b; }
                         .pro-invoice-sub-title { font-size: 10.5px; color: #4a5568; font-weight: bold; }
-                        .pro-invoice-badge { background: #5e335b; color: white; padding: 3px 10px; border-radius: 4px; font-weight: bold; font-size: 11px; }
-                        table { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 11.5px; text-align: center; }
-                        th, td { border: 1px solid #4a5568; padding: 5px; font-weight: bold; }
-                        th { background: #5e335b; color: white; }
+                        .pro-invoice-badge { background: #5e335b; color: white; padding: 3px 10px; border-radius: 4px; font-weight: bold; font-size: 11.5px; }
+                        .pro-invoice-info-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 11.5px; }
+                        .pro-invoice-info-table td { border: 1px solid #4a5568; padding: 5px 6px; font-weight: bold; }
+                        .pro-invoice-amounts-table { width: 100%; border-collapse: collapse; text-align: center; font-size: 11.5px; margin-bottom: 8px; }
+                        .pro-invoice-amounts-table th { background: #5e335b; color: #fff; border: 1px solid #4a5568; padding: 6px 4px; font-weight: bold; }
+                        .pro-invoice-amounts-table td { border: 1px solid #4a5568; padding: 6px 4px; font-weight: bold; }
                     </style>
                 </head>
-                <body>${cardsHtml}</body>
+                <body>${matchingHtml}</body>
                 </html>
             `);
             frameDoc.close();
@@ -4536,296 +4554,234 @@
                 printFrame.contentWindow.print();
                 setTimeout(() => { document.body.removeChild(printFrame); }, 1000);
             }, 500);
-        };
-
-        window.exportDebtsToExcel = function() {
-            let csvContent = "\uFEFFرقم المشترك,اسم المشترك,رقم الهاتف,رقم العداد,المسؤول,العنوان / النقطة,الرصيد الصافي (ريال)\n";
-            subscribers.forEach(s => {
-                let bal = window.getSubscriberNetBalance(s);
-                csvContent += `"${s.id}","${s.name}","${s.phone || ''}","${s.meterNo || ''}","${s.collector || ''}","${s.address || ''}","${bal}"\n`;
-            });
-            let blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-            let url = URL.createObjectURL(blob);
-            let a = document.createElement('a');
-            a.setAttribute('href', url);
-            a.setAttribute('download', `كشف_المديونيات_${new Date().toISOString().slice(0,10)}.csv`);
-            document.body.appendChild(a); a.click(); document.body.removeChild(a);
-        };
-
-        window.renderStatementScreen = function() {
-            const container = document.getElementById('statement-container');
-            const searchVal = window.normalizeArabicText(document.getElementById('statement-search')?.value || '');
-            let dateFrom = document.getElementById('filter-date-from')?.value || '';
-            let dateTo = document.getElementById('filter-date-to')?.value || '';
-            let selectedPointNorm = window.normalizeArabicText(document.getElementById('statement-point-filter')?.value || '');
-            if(!container) return;
-
-            let filteredSubs = subscribers.filter(s => {
-                const textMatch = window.normalizeArabicText(s.name).includes(searchVal) || s.id.toString().includes(searchVal);
-                if (!textMatch) return false;
-                if (!selectedPointNorm) return true;
-                const subAddrNorm = window.normalizeArabicText(s.address || '');
-                const histMatch = Array.isArray(s.history) && s.history.some(h => window.normalizeArabicText(h.point || '') === selectedPointNorm);
-                return subAddrNorm === selectedPointNorm || histMatch;
-            });
-            let datesSet = new Set();
-            filteredSubs.forEach(sub => {
-                if(sub.history) {
-                    sub.history.forEach(h => {
-                        if(h.date) {
-                            let d = h.date;
-                            let inRange = true;
-                            if(dateFrom && d < dateFrom) inRange = false;
-                            if(dateTo && d > dateTo) inRange = false;
-                            if(inRange) datesSet.add(d);
-                        }
-                    });
-                }
-            });
-
-            let sortedDates = Array.from(datesSet).sort();
-
-            let html = `<table class="inv-table" style="font-size:11px; min-width:100%;">
-                <thead>
-                    <tr>
-                        <th>رقم</th>
-                        <th>اسم المشترك</th>
-                        <th>النقطة</th>
-                        <th>الرصيد الصافي الحالي</th>`;
-
-            sortedDates.forEach(d => {
-                html += `<th>${d}</th>`;
-            });
-
-            html += `</tr></thead><tbody>`;
-
-            filteredSubs.forEach(sub => {
-                let totalBal = window.getSubscriberNetBalance(sub);
-                html += `<tr>
-                    <td><b>${sub.id}</b></td>
-                    <td style="text-align:right; padding-right:5px; font-weight:bold;">${sub.name}</td>
-                    <td>${sub.address || '-'}</td>
-                    <td style="color:${totalBal < 0 ? '#22543d' : '#c53030'}; font-weight:bold;">${totalBal.toLocaleString()}</td>`;
-
-                sortedDates.forEach(d => {
-                    let dayCredit = 0;
-                    let dayDebit = 0;
-                    if(sub.history) {
-                        sub.history.forEach(h => {
-                            if(h.date === d) {
-                                dayCredit += parseFloat(h.credit) || 0;
-                                dayDebit += parseFloat(h.debit) || 0;
-                            }
-                        });
-                    }
-                    let cellText = '-';
-                    if(dayCredit > 0 && dayDebit > 0) cellText = `سداد: ${dayCredit.toLocaleString()}<br>فاتورة: ${dayDebit.toLocaleString()}`;
-                    else if(dayCredit > 0) cellText = `<span style="color:#38a169; font-weight:bold;">+${dayCredit.toLocaleString()}</span>`;
-                    else if(dayDebit > 0) cellText = `<span style="color:#c53030; font-weight:bold;">-${dayDebit.toLocaleString()}</span>`;
-
-                    html += `<td>${cellText}</td>`;
-                });
-
-                html += `</tr>`;
-            });
-
-            html += `</tbody></table>`;
-            container.innerHTML = html;
         };
 
         window.resetDateFilter = function() {
             document.getElementById('filter-date-from').value = '';
             document.getElementById('filter-date-to').value = '';
             if (document.getElementById('statement-point-filter')) document.getElementById('statement-point-filter').value = '';
+            document.getElementById('statement-search').value = '';
             window.renderStatementScreen();
         };
 
-        window.printMatrixScreen = function() {
-            let matrixHtml = document.getElementById('statement-container').innerHTML;
-            let printFrame = document.createElement('iframe');
-            printFrame.style.position = 'fixed'; 
-            printFrame.style.right = '0'; 
-            printFrame.style.bottom = '0'; 
-            printFrame.style.width = '0'; 
-            printFrame.style.height = '0'; 
-            printFrame.style.border = '0';
-            document.body.appendChild(printFrame);
+        window.renderStatementScreen = function() {
+            const container = document.getElementById('statement-container');
+            const searchVal = window.normalizeArabicText(document.getElementById('statement-search')?.value || '');
+            const dateFrom = document.getElementById('filter-date-from')?.value || '';
+            const dateTo = document.getElementById('filter-date-to')?.value || '';
+            const selectedPointNorm = window.normalizeArabicText(document.getElementById('statement-point-filter')?.value || '');
 
-            let frameDoc = printFrame.contentWindow.document;
-            frameDoc.open();
-            frameDoc.write(`
-                <!DOCTYPE html>
-                <html lang="ar" dir="rtl">
-                <head>
-                    <meta charset="UTF-8">
-                    <title>طباعة جدول مصفوفة الكشوفات</title>
-                    <style>
-                        @page { size: landscape; margin: 10mm; }
-                        body { font-family: Tahoma, 'Segoe UI', sans-serif; direction: rtl; background: #fff; padding: 10px; margin: 0; }
-                        h3 { color: #5e335b; text-align: center; margin-bottom: 12px; font-size: 16px; }
-                        table { width: 100% !important; border-collapse: collapse !important; font-size: 10.5px !important; text-align: center !important; }
-                        th, td { border: 1px solid #4a5568 !important; padding: 4px 3px !important; font-weight: 600 !important; }
-                        th { background-color: #5e335b !important; color: white !important; font-weight: bold !important; }
-                    </style>
-                </head>
-                <body>
-                    <h3>جدول مصفوفة الكشوفات والمديونيات التاريخية - شركة عدنان محمد صدام لتوليد الطاقة</h3>
-                    ${matrixHtml}
-                </body>
-                </html>
-            `);
-            frameDoc.close();
-            setTimeout(() => {
-                printFrame.contentWindow.focus();
-                printFrame.contentWindow.print();
-                setTimeout(() => { document.body.removeChild(printFrame); }, 1000);
-            }, 500);
+            let filteredSubs = subscribers.filter(s => {
+                const nameMatch = window.normalizeArabicText(s.name).includes(searchVal) || s.id.toString().includes(searchVal);
+                if (!nameMatch) return false;
+                if (!selectedPointNorm) return true;
+                const subAddrNorm = window.normalizeArabicText(s.address || '');
+                const histMatch = Array.isArray(s.history) && s.history.some(h => window.normalizeArabicText(h.point || '').includes(selectedPointNorm));
+                return subAddrNorm.includes(selectedPointNorm) || histMatch;
+            });
+
+            let html = `<div style="width:100%; overflow-x:auto; background:white; border-radius:8px; border:1px solid #cbd5e0;">
+                <table class="compact-statement-table">
+                    <thead>
+                        <tr>
+                            <th>الرقم</th>
+                            <th>المشترك</th>
+                            <th>النقطة / العنوان</th>
+                            <th>قراءة سابقة</th>
+                            <th>قراءة حالية</th>
+                            <th>الاستهلاك</th>
+                            <th>إجمالي الفواتير</th>
+                            <th>إجمالي السداد</th>
+                            <th>الرصيد الحالي</th>
+                        </tr>
+                    </thead>
+                    <tbody>`;
+
+            let grandDebit = 0, grandCredit = 0, grandBalance = 0, grandCons = 0;
+
+            filteredSubs.forEach(sub => {
+                let debitSum = 0, creditSum = 0, consSum = 0;
+                if(sub.history) {
+                    sub.history.forEach(h => {
+                        let d = h.date || '';
+                        if(dateFrom && d < dateFrom) return;
+                        if(dateTo && d > dateTo) return;
+                        if(selectedPointNorm) {
+                            const hPointNorm = window.normalizeArabicText(h.point || sub.address || '');
+                            if (!hPointNorm.includes(selectedPointNorm)) return;
+                        }
+                        debitSum += parseFloat(h.debit) || 0;
+                        creditSum += parseFloat(h.credit) || 0;
+                        consSum += parseFloat(h.consumption) || 0;
+                    });
+                }
+                let bal = debitSum - creditSum;
+                grandDebit += debitSum; grandCredit += creditSum; grandBalance += bal; grandCons += consSum;
+
+                html += `<tr>
+                    <td><b>${sub.id}</b></td>
+                    <td style="text-align:right; padding-right:6px; font-weight:bold;">${sub.name}</td>
+                    <td>${sub.address || '-'}</td>
+                    <td>${sub.prevRead || 0}</td>
+                    <td>${sub.currRead || 0}</td>
+                    <td style="color:var(--primary); font-weight:bold;">${consSum}</td>
+                    <td style="color:#c53030; font-weight:bold;">${debitSum.toLocaleString()}</td>
+                    <td style="color:#38a169; font-weight:bold;">${creditSum.toLocaleString()}</td>
+                    <td style="color:${bal < 0 ? '#22543d' : '#5e335b'}; font-weight:bold;">${bal.toLocaleString()}</td>
+                </tr>`;
+            });
+
+            html += `<tr style="background:#edf2f7; font-weight:bold;">
+                <td colspan="5">الإجمالي العام</td>
+                <td style="color:var(--primary);">${grandCons}</td>
+                <td style="color:#c53030;">${grandDebit.toLocaleString()}</td>
+                <td style="color:#38a169;">${grandCredit.toLocaleString()}</td>
+                <td style="color:${grandBalance < 0 ? '#22543d' : '#e53e3e'};">${grandBalance.toLocaleString()}</td>
+            </tr></tbody></table></div>`;
+
+            container.innerHTML = html;
         };
 
         window.renderAccountStatement = function() {
-            let subId = document.getElementById('select-account-sub')?.value;
+            let select = document.getElementById('select-account-sub');
             let container = document.getElementById('account-statement-container');
-            if(!subId || !container) return;
+            if(!select || !container) return;
 
+            let subId = select.value;
             let sub = subscribers.find(s => s.id == subId);
-            if(!sub) return;
+            if(!sub) { container.innerHTML = `<div style="text-align:center; padding:15px; color:#718096; font-weight:bold;">اختر مشتركاً لعرض كشف الحساب</div>`; return; }
 
             let rowsHtml = '';
             let runningBalance = 0;
 
             if(sub.history && sub.history.length > 0) {
-                sub.history.forEach((h, idx) => {
-                    let debit = parseFloat(h.debit) || 0;
-                    let credit = parseFloat(h.credit) || 0;
-                    runningBalance += (debit - credit);
+                sub.history.forEach((h) => {
+                    let deb = parseFloat(h.debit) || 0;
+                    let cred = parseFloat(h.credit) || 0;
+                    runningBalance += (deb - cred);
 
-                    let refOrFrom = h.fromVoucher ? `من: ${h.fromVoucher}` : (h.number || '-');
-                    let toOrCons = h.toVoucher ? `إلى: ${h.toVoucher}` : (h.consumption ? `${h.consumption} وحدة` : '-');
-                    let pointDisplay = h.point || sub.address || 'النقطة الرئيسية';
-
-                    rowsHtml += `
-                        <tr>
-                            <td>${idx + 1}</td>
-                            <td>${h.date || '-'}</td>
-                            <td style="text-align:right; padding-right:4px; font-weight:bold;">${h.type || '-'}</td>
-                            <td>${refOrFrom}</td>
-                            <td>${toOrCons}</td>
-                            <td>${pointDisplay}</td>
-                            <td style="color:#c53030; font-weight:bold;">${debit.toLocaleString()}</td>
-                            <td style="color:#38a169; font-weight:bold;">${credit.toLocaleString()}</td>
-                            <td style="color:${runningBalance < 0 ? '#22543d' : '#1a202c'}; font-weight:bold;">${runningBalance.toLocaleString()}</td>
-                        </tr>
-                    `;
+                    rowsHtml += `<tr>
+                        <td>${h.date || '---'}</td>
+                        <td><b>${h.number || '---'}</b></td>
+                        <td style="text-align:right; padding-right:6px;">${h.type || 'حركة'}</td>
+                        <td>${h.prev !== undefined ? h.prev : '-'}</td>
+                        <td>${h.curr !== undefined ? h.curr : '-'}</td>
+                        <td>${h.consumption || 0}</td>
+                        <td style="color:#c53030; font-weight:bold;">${deb.toLocaleString()}</td>
+                        <td style="color:#38a169; font-weight:bold;">${cred.toLocaleString()}</td>
+                        <td style="color:${runningBalance < 0 ? '#22543d' : 'var(--primary)'}; font-weight:bold;">${runningBalance.toLocaleString()}</td>
+                    </tr>`;
                 });
             } else {
                 rowsHtml = `<tr><td colspan="9" style="padding:12px; color:#718096; font-weight:bold;">لا توجد حركات مسجلة لهذا المشترك</td></tr>`;
             }
 
-            let balanceStatusLabel = runningBalance < 0
-                ? `<span style="color:#22543d; font-weight:bold;">${runningBalance.toLocaleString()} ريال (رصيد دائن للمشترك)</span>`
-                : `<span style="color:#c53030; font-weight:bold;">${runningBalance.toLocaleString()} ريال</span>`;
+            let statusBanner = runningBalance < 0
+                ? `<div style="margin-top:8px; background:#f0fff4; border:1px solid #9ae6b4; color:#22543d; padding:6px 10px; border-radius:5px; font-size:11.5px; font-weight:bold; text-align:center;">💡 رصيد دائن لصالح المشترك بقيمة (${Math.abs(runningBalance).toLocaleString()} ريال) — سيُخصم تلقائياً من الفاتورة القادمة.</div>`
+                : '';
 
             container.innerHTML = `
-                <div style="border: 2px solid #5e335b; border-radius: 6px; padding: 8px; background: #fff; width: 100%; box-sizing: border-box;">
-                    <div style="text-align: center; border-bottom: 2px solid #5e335b; padding-bottom: 6px; margin-bottom: 8px;">
-                        <h3 style="color: #5e335b; margin: 0; font-size: 14px; font-weight: bold;">شركة عدنان محمد صدام لتوليد الطاقة</h3>
-                        <div style="font-size: 12px; font-weight: bold; color: #2d3748; margin-top: 2px;">كشف حساب تفصيلي للمشترك</div>
+                <div class="pro-invoice-card" style="margin:0 auto; width:100%;">
+                    <div class="pro-invoice-header">
+                        <div>
+                            <div class="pro-invoice-title-main">شركة عدنان محمد صدام لتوليد الطاقة</div>
+                            <div class="pro-invoice-sub-title">كشف حساب تفصيلي للمشترك</div>
+                        </div>
+                        <div class="pro-invoice-badge">كشف حساب</div>
                     </div>
 
-                    <table class="compact-statement-table" style="margin-bottom: 8px;">
+                    <table class="pro-invoice-info-table">
                         <tr>
-                            <td style="background:#f8fafc;"><b>اسم المشترك:</b></td>
-                            <td>${sub.name}</td>
-                            <td style="background:#f8fafc;"><b>رقم المشترك:</b></td>
-                            <td>${sub.id}</td>
+                            <td style="width:55%;">المشترك: <span style="color:#5e335b;">${sub.name}</span></td>
+                            <td>الرقم: <span>${sub.id}</span></td>
                         </tr>
                         <tr>
-                            <td style="background:#f8fafc;"><b>رقم الهاتف:</b></td>
-                            <td>${sub.phone || '---'}</td>
-                            <td style="background:#f8fafc;"><b>رقم العداد:</b></td>
-                            <td>${sub.meterNo || '---'}</td>
+                            <td>الجوار / المنطقة: <span>${sub.address || 'غير محدد'}</span></td>
+                            <td>رقم العداد: <span>${sub.meterNo || '---'}</span></td>
                         </tr>
                         <tr>
-                            <td style="background:#f8fafc;"><b>العنوان / النقطة:</b></td>
-                            <td>${sub.address || '---'}</td>
-                            <td style="background:#f8fafc;"><b>الرصيد الصافي:</b></td>
-                            <td>${balanceStatusLabel}</td>
+                            <td>المحصل المسؤول: <span>${sub.collector || 'غير محدد'}</span></td>
+                            <td>الهاتف: <span>${sub.phone || '---'}</span></td>
                         </tr>
                     </table>
 
                     <table class="compact-statement-table">
                         <thead>
                             <tr>
-                                <th>م</th>
                                 <th>التاريخ</th>
-                                <th>البيان / الحركة</th>
-                                <th>من سند / مرجع</th>
-                                <th>إلى سند / استهلاك</th>
-                                <th>النقطة</th>
-                                <th>مدين (عليه)</th>
-                                <th>دائن (له)</th>
+                                <th>المرجع</th>
+                                <th>البيان</th>
+                                <th>سابق</th>
+                                <th>حالي</th>
+                                <th>الاستهلاك</th>
+                                <th>مدين</th>
+                                <th>دائن</th>
                                 <th>الرصيد</th>
                             </tr>
                         </thead>
-                        <tbody>
-                            ${rowsHtml}
-                        </tbody>
+                        <tbody>${rowsHtml}</tbody>
                     </table>
+                    ${statusBanner}
                 </div>
             `;
         };
 
-        window.printAccountStatementScreen = function() {
-            let stmtHtml = document.getElementById('account-statement-container').innerHTML;
+        window.printMatrixScreen = function() {
+            let matrixContent = document.getElementById('statement-container').cloneNode(true);
             let printFrame = document.createElement('iframe');
-            printFrame.style.position = 'fixed'; 
-            printFrame.style.right = '0'; 
-            printFrame.style.bottom = '0'; 
-            printFrame.style.width = '0'; 
-            printFrame.style.height = '0'; 
-            printFrame.style.border = '0';
+            printFrame.style.position = 'fixed'; printFrame.style.right = '0'; printFrame.style.bottom = '0'; printFrame.style.width = '0'; printFrame.style.height = '0'; printFrame.style.border = '0';
             document.body.appendChild(printFrame);
-
             let frameDoc = printFrame.contentWindow.document;
             frameDoc.open();
-            frameDoc.write(`
-                <!DOCTYPE html>
-                <html lang="ar" dir="rtl">
-                <head>
-                    <meta charset="UTF-8">
-                    <title>طباعة كشف حساب مشترك</title>
-                    <style>
-                        @page { size: portrait; margin: 8mm; }
-                        body { font-family: Tahoma, 'Segoe UI', sans-serif; direction: rtl; background: #fff; padding: 2px; margin: 0; }
-                        table { width: 100% !important; border-collapse: collapse !important; font-size: 9.5px !important; text-align: center !important; margin-bottom: 6px !important; table-layout: auto !important; }
-                        th, td { border: 1px solid #4a5568 !important; padding: 3px 2px !important; font-weight: 600 !important; }
-                        th { background-color: #5e335b !important; color: white !important; font-weight: bold !important; }
-                    </style>
-                </head>
-                <body>${stmtHtml}</body>
-                </html>
-            `);
+            frameDoc.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>مصفوفة الكشوفات</title><style>@page { size: landscape; margin: 10mm; } body { font-family: Tahoma, sans-serif; direction: rtl; background: #fff; color: #1a202c; } table { width: 100% !important; border-collapse: collapse !important; font-size: 11px !important; text-align: center !important; } th, td { border: 1px solid #4a5568 !important; padding: 5px 3px !important; } th { background: #5e335b !important; color: #fff !important; font-weight: bold !important; }</style></head><body><h3 style="text-align:center; color:#5e335b;">كشف مصفوفة المديونيات التاريخية - شركة عدنان محمد صدام</h3>${matrixContent.innerHTML}</body></html>`);
             frameDoc.close();
-            setTimeout(() => {
-                printFrame.contentWindow.focus();
-                printFrame.contentWindow.print();
-                setTimeout(() => { document.body.removeChild(printFrame); }, 1000);
-            }, 500);
+            setTimeout(() => { printFrame.contentWindow.focus(); printFrame.contentWindow.print(); setTimeout(() => { document.body.removeChild(printFrame); }, 1000); }, 500);
         };
 
-        window.renderPermissionCheckboxes('new-emp-perms-grid', 'create-perm', ROLE_PRESETS.collector.perms);
-        window.onExpensePresetChange();
+        window.printAccountStatementScreen = function() {
+            let accountContent = document.getElementById('account-statement-container').cloneNode(true);
+            let printFrame = document.createElement('iframe');
+            printFrame.style.position = 'fixed'; printFrame.style.right = '0'; printFrame.style.bottom = '0'; printFrame.style.width = '0'; printFrame.style.height = '0'; printFrame.style.border = '0';
+            document.body.appendChild(printFrame);
+            let frameDoc = printFrame.contentWindow.document;
+            frameDoc.open();
+            frameDoc.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>كشف حساب مشترك</title><style>@page { size: portrait; margin: 10mm; } body { font-family: Tahoma, sans-serif; direction: rtl; background: #fff; color: #1a202c; } .pro-invoice-card { border: 2px solid #5e335b; border-radius: 6px; padding: 10px; width: 100%; box-sizing: border-box; } .pro-invoice-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #5e335b; padding-bottom: 6px; margin-bottom: 8px; } .pro-invoice-title-main { font-size: 14px; font-weight: bold; color: #5e335b; } .pro-invoice-sub-title { font-size: 10.5px; color: #4a5568; font-weight: bold; } .pro-invoice-badge { background: #5e335b; color: white; padding: 3px 10px; border-radius: 4px; font-weight: bold; font-size: 11.5px; } .pro-invoice-info-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 11.5px; } .pro-invoice-info-table td { border: 1px solid #4a5568; padding: 5px 6px; font-weight: bold; } table.compact-statement-table { width: 100% !important; border-collapse: collapse !important; font-size: 11px !important; text-align: center !important; } th, td { border: 1px solid #4a5568 !important; padding: 5px 3px !important; } th { background: #5e335b !important; color: #fff !important; font-weight: bold !important; }</style></head><body>${accountContent.innerHTML}</body></html>`);
+            frameDoc.close();
+            setTimeout(() => { printFrame.contentWindow.focus(); printFrame.contentWindow.print(); setTimeout(() => { document.body.removeChild(printFrame); }, 1000); }, 500);
+        };
+
+        window.exportDebtsToExcel = function() {
+            let csv = "\uFEFFرقم المشترك,اسم المشترك,الهاتف,العنوان / المنطقة,إجمالي الاستهلاك,إجمالي الفواتير,إجمالي السداد,الرصيد الحالي\n";
+            subscribers.forEach(sub => {
+                let dSum = 0, cSum = 0, consSum = 0;
+                if(sub.history) { sub.history.forEach(h => { dSum += parseFloat(h.debit) || 0; cSum += parseFloat(h.credit) || 0; consSum += parseFloat(h.consumption) || 0; }); }
+                let bal = dSum - cSum;
+                csv += `"${sub.id}","${sub.name}","${sub.phone || ''}","${sub.address || ''}","${consSum}","${dSum}","${cSum}","${bal}"\n`;
+            });
+            let blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            let url = URL.createObjectURL(blob);
+            let a = document.createElement('a'); a.href = url; a.download = "كشف_المديونيات_والاستهلاك.csv"; a.click();
+        };
+
+        window.addEventListener('DOMContentLoaded', () => {
+            window.applyRolePresetToCreateForm();
+            window.renderPermissionCheckboxes('edit-emp-perms-grid', 'edit-perm', ROLE_PRESETS.collector.perms);
+        });
     </script>
 
-    <!-- تسجيل Service Worker للتطبيق التقدمي PWA -->
+    <!-- تسجيل Service Worker لتفعيل PWA والعمل أوفلاين -->
     <script>
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js')
-                    .then(reg => console.log('Service Worker registered:', reg.scope))
-                    .catch(err => console.log('Service Worker registration failed:', err));
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/adnan-power-app/sw.js')
+            .then((reg) => {
+              console.log('PWA Service Worker registered successfully:', reg.scope);
+            })
+            .catch((err) => {
+              console.log('PWA Service Worker registration failed:', err);
             });
-        }
+        });
+      }
     </script>
 </body>
 </html>
