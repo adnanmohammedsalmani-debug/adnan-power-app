@@ -1,26 +1,27 @@
 {
-  "name": "نظام المحاسبة والمطابقة الآمنة - شركة عدنان محمد صدام",
+  "name": "نظام المحاسبة - شركة عدنان محمد صدام",
   "short_name": "عدنان للطاقة",
-  "start_url": "./index.html",
-  "scope": "./",
+  "description": "النظام المالي والمحاسبي المتقدم - شركة عدنان محمد صدام لتوليد الطاقة",
+  "start_url": "/adnan-power-app/",
+  "scope": "/adnan-power-app/",
   "display": "standalone",
-  "dir": "rtl",
-  "lang": "ar",
+  "orientation": "portrait",
   "background_color": "#f4f6f9",
   "theme_color": "#5e335b",
-  "orientation": "portrait-primary",
+  "lang": "ar",
+  "dir": "rtl",
   "icons": [
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='36' fill='%235e335b'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='96' fill='%23ffffff'%3E%E2%9A%A1%3C/text%3E%3C/svg%3E",
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%235e335b'/%3E%3Ctext x='96' y='126' text-anchor='middle' font-size='96' fill='%23ffffff'%3E%E2%9A%A1%3C/text%3E%3C/svg%3E",
       "sizes": "192x192",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%235e335b'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='256' fill='%23ffffff'%3E%E2%9A%A1%3C/text%3E%3C/svg%3E",
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='100' fill='%235e335b'/%3E%3Ctext x='256' y='335' text-anchor='middle' font-size='250' fill='%23ffffff'%3E%E2%9A%A1%3C/text%3E%3C/svg%3E",
       "sizes": "512x512",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }
